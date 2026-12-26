@@ -1,0 +1,28 @@
+name: offer-list
+
+# 有報の「発行済株式総数、資本金等の推移」から、公募の記載がある欄だけをログに出す（何も保存しない・手動起動のみ）
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: List offerings
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+          PYTHONUNBUFFERED: "1"
+        run: python offer_list.py ${{ matrix.k }} 4
