@@ -26,15 +26,18 @@ COLS = ["docID", "kind", "element", "context", "value"]
 _Z = str.maketrans("０１２３４５６７８９．，％－−", "0123456789.,%--")
 
 
+ROWS = (("割合", re.compile(r"所有株式数の割合\s*[(（]?\s*%?\s*[)）]?")), ("単元", re.compile(r"所有株式数\s*[(（]\s*単元\s*[)）]")))
+
+
 def table_numbers(t):
-    """文章の欄から「所有株式数の割合（％）」の行の数字だけを取り出す（文章そのものは残さない）。種類株式の表があれば複数の行になる"""
+    """文章の欄から「所有株式数（単元）」「所有株式数の割合（％）」の行の数字だけを、並んだまま取り出す（文章そのものは残さない）→ [(行の名前, 数字の並び)]"""
     t = re.sub(r"\s+", " ", t.translate(_Z))
     out = []
-    for m in re.finditer(r"所有株式数の割合\s*[(（]?\s*%?\s*[)）]?", t):
-        s = t[m.end():m.end() + 160]
-        v = re.match(r"(?:\s*(?:-|—|―|ー|\d[\d,]*\.?\d*)\s*%?)+", s)
-        if v:
-            out.append(re.sub(r"[%,]", "", v.group(0)).strip())
+    for name, pat in ROWS:
+        for m in pat.finditer(t):
+            v = re.match(r"[\d.,%\s\-—―ー‐]+", t[m.end():m.end() + 200])
+            if v and re.search(r"\d", v.group(0)):
+                out.append((name, v.group(0).strip()))
     return out
 
 
@@ -48,7 +51,7 @@ def pick(rows):
         if TAG.search(e):
             x = [("数字", e, c, v)]
         elif BLOCK.search(e):
-            x = [("表", e, c, n) for n in table_numbers(v)]
+            x = [(k, e, c, n) for k, n in table_numbers(v)]
         else:
             continue
         for a in x:
@@ -78,8 +81,10 @@ def probe(ids, log=print):
 
 
 def targets():
-    F = pd.concat([pd.read_csv(f, usecols=["docID", "code4"], dtype=str) for f in sorted(glob.glob("data/edinet/asr_*.csv.gz"))], ignore_index=True)
-    return sorted(F.dropna()["docID"].unique())
+    F = pd.concat([pd.read_csv(f, usecols=["docID", "code4", "submit"], dtype=str) for f in sorted(glob.glob("data/edinet/asr_*.csv.gz"))], ignore_index=True)
+    old = str((pd.Timestamp.now(tz="Asia/Tokyo") - pd.DateOffset(years=10)).date())      # EDINET に残るのは10年分（それより前は開けない）
+    F = F.dropna()
+    return sorted(F[F["submit"] > old + " 99"]["docID"].unique())
 
 
 def fetch(k, n, log=print):
