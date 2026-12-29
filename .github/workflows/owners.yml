@@ -10,12 +10,16 @@ on:
         description: "形を確かめる docID をカンマ区切りで（空なら全部を集める）"
         required: false
         default: ""
+      nocode:
+        description: "一覧に証券コードの無い有報を集める期間（例 2017-01-01 2019-12-31・空なら集めない）"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 concurrency:
-  group: owners
+  group: owners${{ inputs.nocode != '' && '-nocode' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -36,7 +40,7 @@ jobs:
         run: python owners.py --probe "$DOCIDS"
 
   fetch:
-    if: inputs.docids == ''
+    if: inputs.docids == '' && inputs.nocode == ''
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -66,6 +70,44 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/owners
           git diff --cached --quiet || git commit -q -m "所有者別状況 組${{ matrix.k }} [automated]"
+          for i in 1 2 3 4 5 6; do
+            git pull -q --no-rebase --no-edit origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep $(( 7 * i ))
+          done
+          echo "push できない"; exit 1
+      - name: Report
+        run: |
+          [[ "${{ steps.fetch.outputs.rc }}" == "0" ]] || { echo "開けない書類が残った（もう一度起動すると続きから取る）"; exit 1; }
+
+  nocode:
+    if: inputs.nocode != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Fetch
+        id: fetch
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+          PYTHONUNBUFFERED: "1"
+          PERIOD: ${{ inputs.nocode }}
+        run: |
+          rc=0
+          read -r FROM TO <<< "$PERIOD"
+          python owners.py --nocode "$FROM" "$TO" || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/owners
+          git diff --cached --quiet || git commit -q -m "所有者別状況 証券コードの無い有報 [automated]"
           for i in 1 2 3 4 5 6; do
             git pull -q --no-rebase --no-edit origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && exit 0
             sleep $(( 7 * i ))
