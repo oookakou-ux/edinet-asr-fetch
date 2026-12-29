@@ -5,6 +5,8 @@
 使い方（キーは環境変数 EDINET_API_KEY）:
   python owners.py --probe S100XXXX,…   … 指定した有報の、この表に当たる要素名・文脈・値を印字する（何も保存しない）
   python owners.py --fetch <組の番号> <組の数>   … data/edinet/asr_*.csv.gz にある有報を全部開き、data/owners/owners_<組>.csv.gz に1通1行以上で残す（続きから取れる）
+  python owners.py --nocode 2017-01-01 2019-12-31   … 書類の一覧に証券コードが付いていない有報（後で上場廃止した会社の古い書類など）を、
+      一覧（data/owners/nocode_list.csv.gz）と値（data/owners/owners_nocode.csv.gz）に残す（続きから取れる）
 
 出典: 金融庁 EDINET の有価証券報告書をもとに作成
 """
@@ -87,13 +89,52 @@ def targets():
     return sorted(F[F["submit"] > old + " 99"]["docID"].unique())
 
 
-def fetch(k, n, log=print):
+LIST_COLS = ["docID", "edinetCode", "filerName", "submit", "periodStart", "periodEnd"]
+
+
+def no_code(res):
+    """1日分の一覧 → 会社の有報（企業内容等の開示・様式 030000）のうち、証券コードの欄が空のもの"""
+    return [(x.get("docID"), x.get("edinetCode") or "", x.get("filerName") or "", x.get("submitDateTime") or "", x.get("periodStart") or "", x.get("periodEnd") or "") for x in res
+            if str(x.get("docTypeCode")) == E.ASR and str(x.get("ordinanceCode")) == "010" and str(x.get("formCode")) == "030000" and not x.get("secCode")
+            and str(x.get("withdrawalStatus") or "0") == "0" and str(x.get("csvFlag")) == "1"]
+
+
+def nocode(a, b, log=print):
+    fp, dp = OUT / "nocode_list.csv.gz", OUT / "nocode_days.txt"
+    OUT.mkdir(parents=True, exist_ok=True)
+    rows = pd.read_csv(fp, dtype=str, keep_default_na=False).values.tolist() if fp.exists() else []
+    seen, bad = set(dp.read_text().split()) if dp.exists() else set(), []
+    for d in pd.bdate_range(a, b).strftime("%Y-%m-%d"):
+        if d in seen:
+            continue
+        for wait in (2, 10, None):
+            try:
+                rows += no_code(E.list_docs(d)[1])
+                seen.add(d)
+                break
+            except Exception as ex:
+                if wait is None:
+                    log("{} 一覧を取れない ({})".format(d, E._mask(ex)[:160]))
+                    bad.append(d)
+                else:
+                    time.sleep(wait)
+        if len(bad) >= 10:
+            break
+        time.sleep(WAIT)
+    L = pd.DataFrame(rows, columns=LIST_COLS).drop_duplicates("docID").sort_values(["submit", "docID"])
+    L.to_csv(fp, index=False, compression="gzip")
+    dp.write_text("\n".join(sorted(seen)) + "\n")
+    log("一覧: {}日・証券コードの無い有報 {}通・取れない日 {}".format(len(seen), len(L), len(bad)))
+    return max(1 if bad else 0, fetch("nocode", L["docID"].tolist()))
+
+
+def fetch(k, ids, log=print):
     t0, OUTF = time.time(), OUT / "owners_{}.csv.gz".format(k)
     OUT.mkdir(parents=True, exist_ok=True)
     old = pd.read_csv(OUTF, dtype=str, keep_default_na=False) if OUTF.exists() else pd.DataFrame(columns=COLS)
     done, new, bad = set(old["docID"]), [], []
-    todo = [d for d in targets()[k::n] if d not in done]
-    log("組 {}/{} 残り {}通（済み {}）".format(k, n, len(todo), len(done)))
+    todo = [d for d in ids if d not in done]
+    log("組 {} 残り {}通（済み {}）".format(k, len(todo), len(done)))
 
     def save():
         pd.concat([old, pd.DataFrame(new, columns=COLS)], ignore_index=True).to_csv(OUTF, index=False, compression="gzip")
@@ -134,6 +175,8 @@ if __name__ == "__main__":
     if a[:1] == ["--probe"]:
         probe([x for x in a[1].split(",") if re.fullmatch(r"S[0-9A-Z]{7}", x)])
     elif a[:1] == ["--fetch"]:
-        sys.exit(fetch(int(a[1]), int(a[2])))
+        sys.exit(fetch(a[1], targets()[int(a[1])::int(a[2])]))
+    elif a[:1] == ["--nocode"] and all(re.fullmatch(r"\d{4}-\d\d-\d\d", x) for x in a[1:3]):
+        sys.exit(nocode(a[1], a[2]))
     else:
         raise SystemExit(__doc__)
