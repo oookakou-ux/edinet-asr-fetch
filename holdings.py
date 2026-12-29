@@ -43,11 +43,15 @@ def row(x):
 
 
 def cut(e, v):
-    """欄の値 → 残す短い形。目的の欄は、先頭60字と「提案」の前後40字だけ"""
-    v = re.sub(r"\s+", " ", v).strip()
+    """欄の値 → 残す形。目的の欄は「提案」「助言」のある文を丸ごと（途中で切ると、文の終わりの打ち消しが消える）と、最初の文の先頭60字。文の区切りは「｜」"""
+    v = str(v).replace("｜", "|")
+    ss = [re.sub(r"\s+", " ", x).strip() for x in re.split(r"(?<=。)|[\r\n]+", v)]
+    ss = [x for x in ss if x]
     if PURPOSE.search(e):
-        return " … ".join([v[:60]] + [v[max(0, m.start() - 40):m.end() + 40] for m in re.finditer("提案", v)][:3])
-    return v[:120]
+        keep = [x for x in ss if re.search("提案|助言", x)]
+        ss = ([] if not ss or ss[0] in keep else [ss[0][:60]]) + keep
+    out = "｜".join(ss)
+    return out if len(out) <= 3000 else out[:3000] + "【ここで切った】"
 
 
 def pick(rows):
