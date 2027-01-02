@@ -24,7 +24,7 @@ import owners as O
 OUT = Path("data/customers")
 WAIT, LIMIT, LONG = 0.4, 335 * 60, 900
 NOTE = re.compile(r"(MainCustomer|MajorCustomer)\w*TextBlock$")      # 「主要な顧客ごとの情報」だけの欄
-WORD = re.compile(r"主要な顧客(?:ごとの|に関する)情報|(?:主な|主要な)?(?:相手先|販売先)別の?(?:販売|売上|受注|営業収益)|主要な(?:販売先|顧客)(?:への|に対する|別)|相手先名?称?\s*(?:前連結会計年度|前事業年度|当連結会計年度|当事業年度|第\d+期|販売高|金額)")
+WORD = re.compile(r"主要な顧客(?:ごとの|に関する|についての)?情報|(?:販売|得意|納入|相手|取引|売上)先(?:別|名|ごと|の名称)|相手先\s*(?:前|当|第\d+期|販売高|金額)")
 COLS = ["docID", "kind", "element", "context", "text"]
 
 
@@ -59,7 +59,7 @@ def pick(rows):
             if a[3] not in seen:
                 seen.add(a[3])
                 out.append(a)
-    return out
+    return [a for a in out if not (a[1].startswith("Notes") and any(b[0] == "注記" for b in out) and a[0] == "本文")]      # 「主要な顧客ごとの情報」だけの欄があれば、注記全体の側は残さない
 
 
 def probe(ids, log=print):
