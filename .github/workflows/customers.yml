@@ -1,0 +1,76 @@
+name: customers
+
+# 有報の「主要な顧客ごとの情報」（売上の1割以上を占める得意先の名前と金額の表）を集める（手動起動のみ）
+#   docids を入れると、その有報の要素名・文脈・文字を印字するだけ（何も保存しない）
+#   空のままなら、有報を全部開いて data/customers/ に残す（途中で止まったら、もう一度起動すると続きから）
+on:
+  workflow_dispatch:
+    inputs:
+      docids:
+        description: "形を確かめる docID をカンマ区切りで（空なら全部を集める）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: customers
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: inputs.docids != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Probe
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+          DOCIDS: ${{ inputs.docids }}
+        run: python customers.py --probe "$DOCIDS"
+
+  fetch:
+    if: inputs.docids == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Fetch
+        id: fetch
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          rc=0
+          python customers.py --fetch ${{ matrix.k }} 4 || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/customers
+          git diff --cached --quiet || git commit -q -m "主要な顧客 組${{ matrix.k }} [automated]"
+          for i in 1 2 3 4 5 6; do
+            git pull -q --no-rebase --no-edit origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep $(( 7 * i ))
+          done
+          echo "push できない"; exit 1
+      - name: Report
+        run: |
+          [[ "${{ steps.fetch.outputs.rc }}" == "0" ]] || { echo "開けない書類が残った（もう一度起動すると続きから取る）"; exit 1; }
